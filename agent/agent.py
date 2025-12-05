@@ -1,102 +1,112 @@
-import json
-from openai import OpenAI
-import math
+import numexpr
+from langchain_ollama import ChatOllama
+from langchain_core.tools import tool
+from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage
+from langchain_core.prompts import ChatPromptTemplate
 
-# 1. Local server connexion (llama.cpp)
-client = OpenAI(
-    base_url="http://127.0.0.1:8080", 
-    api_key="sk-no-key-required"        
+# --- 1. CONFIGURATION ---
+print("⏳ Chargement des modèles...")
+
+# Modèle pour le Chat simple (SANS OUTILS) et le Routeur
+llm_chat = ChatOllama(
+    model="llama3.1",
+    temperature=0,
+    num_ctx=2048,
 )
 
-# 2. Tools definition for the LLM
-tools = [
-    {
-        "type": "function",
-        "function": {
-            "name": "calculatrice",
-            "description": "Effectue des calculs mathématiques précis",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "operation": {
-                        "type": "string",
-                        "description": "L'expression mathématique à calculer (ex: 2*sqrt(144) + 10)"
-                    }
-                },
-                "required": ["operation"],
-            },
-        },
-    }
-]
+# Modèle pour les Maths (AVEC OUTILS)
+llm_math = ChatOllama(
+    model="llama3.1",
+    temperature=0,
+    num_ctx=2048,
+)
 
-# 3. the calculator function
-def effectuer_calcul(expression):
+# --- 2. L'OUTIL ---
+@tool
+def calculator(expression: str) -> str:
+    """Effectue un calcul mathématique."""
     try:
-        #eval is used here for simplicity; in production, consider using a safer parser
-        allowed_names = {k: v for k, v in math.__dict__.items() if not k.startswith("__")}
-        resultat = eval(expression, {"__builtins__": {}}, allowed_names)
+        expression = expression.replace("^", "**")
+        if not any(char.isdigit() for char in expression):
+             return "Erreur: Pas de chiffres."
+        resultat = numexpr.evaluate(expression).item()
         return str(resultat)
     except Exception as e:
-        return f"Erreur de calcul : {e}"
+        return f"Erreur: {e}"
 
-print("Agent Math Llama 3.1 (Tape 'exit' pour quitter)")
-print("-" * 50)
+# On arme seulement le LLM "Math" avec l'outil
+llm_math_with_tools = llm_math.bind_tools([calculator])
+available_tools = {"calculator": calculator}
 
-# 4. discussion loop
-messages = [{"role": "system", "content": "Tu es un assistant utile. Si on te demande un calcul, UTILISE l'outil calculatrice. Ne devine pas le résultat."}]
-
-while True:
-    user_input = input("\nToi : ")
-    if user_input.lower() in ["exit", "quit"]:
-        break
-
-    messages.append({"role": "user", "content": user_input})
-
-    # first call to the model
-    response = client.chat.completions.create(
-        model="mon-modele", # name of your Llama model, useless in local but required
-        messages=messages,
-        tools=tools,
-        tool_choice="auto" 
-    )
-
-    response_message = response.choices[0].message
-    tool_calls = response_message.tool_calls
-
-    # 5. if the model wants to use a tool
-    if tool_calls:
-        print(f"  Llama réfléchit... (Il veut utiliser la calculatrice)")
-        
-        messages.append(response_message) # add the tool call message
-
-        for tool_call in tool_calls:
-            function_name = tool_call.function.name
-            function_args = json.loads(tool_call.function.arguments)
-            
-            if function_name == "calculatrice":
-                operation = function_args.get("operation")
-                print(f"🧮 Calcul en cours : {operation}")
-                
-                # calling the local calculator function
-                resultat = effectuer_calcul(operation)
-                print(f"Résultat Python : {resultat}")
-
-                # result back to the model
-                messages.append({
-                    "tool_call_id": tool_call.id,
-                    "role": "tool",
-                    "name": function_name,
-                    "content": resultat,
-                })
-
-        # second call to the model with the tool result
-        second_response = client.chat.completions.create(
-            model="mon-modele",
-            messages=messages
-        )
-        print(f"IA : {second_response.choices[0].message.content}")
+# --- 3. LE ROUTEUR (Le Cerveau) ---
+def router_decision(user_input):
+    """Décide si la question nécessite des maths ou non."""
     
+    # Prompt spécial pour classifier
+    prompt = ChatPromptTemplate.from_messages([
+        ("system", "Tu es un classificateur. Ta SEULE tâche est de dire si l'utilisateur demande un calcul mathématique."),
+        ("system", "Réponds UNIQUEMENT par 'OUI' ou 'NON'. Pas de phrase, pas de ponctuation."),
+        ("user", "La demande : {question}")
+    ])
+    
+    chain = prompt | llm_chat
+    decision = chain.invoke({"question": user_input})
+    
+    # On nettoie la réponse (au cas où il ajoute un espace)
+    clean_decision = decision.content.strip().upper()
+    
+    if "OUI" in clean_decision:
+        return "MATH"
     else:
-        # if no tool call, just print the response
-        print(f"IA : {response_message.content}")
-        messages.append(response_message)
+        return "GENERAL"
+
+# --- 4. L'AGENT MATHS (Ta logique précédente) ---
+def run_math_agent(user_input):
+    print("🧮 Mode MATH activé")
+    messages = [HumanMessage(content=user_input)]
+    
+    ai_msg = llm_math_with_tools.invoke(messages)
+    messages.append(ai_msg)
+
+    if ai_msg.tool_calls:
+        print(f"   🛠️ Outil: {ai_msg.tool_calls[0]['name']}")
+        for tool_call in ai_msg.tool_calls:
+            selected_tool = available_tools.get(tool_call["name"])
+            if selected_tool:
+                tool_output = selected_tool.invoke(tool_call["args"])
+                print(f"   📊 Résultat: {tool_output}")
+                messages.append(ToolMessage(content=str(tool_output), tool_call_id=tool_call["id"]))
+        
+        final_response = llm_math_with_tools.invoke(messages)
+        return final_response.content
+    return ai_msg.content
+
+# --- 5. L'AGENT CHAT (Simple) ---
+def run_simple_chat(user_input):
+    print("💬 Mode CHAT activé")
+    # Lui, il n'a PAS d'outils, donc il ne peut pas se tromper !
+    response = llm_chat.invoke([HumanMessage(content=user_input)])
+    return response.content
+
+# --- 6. BOUCLE PRINCIPALE ---
+if __name__ == "__main__":
+    print("--- Agent Hybride (Routeur) Démarré ---")
+    
+    while True:
+        try:
+            q = input("\nToi : ")
+            if q.lower() in ["quit", "exit"]: break
+            
+            # Étape 1 : Le Routeur décide
+            category = router_decision(q)
+            
+            # Étape 2 : On dirige vers le bon spécialiste
+            if category == "MATH":
+                reponse = run_math_agent(q)
+            else:
+                reponse = run_simple_chat(q)
+                
+            print(f"\nIA : {reponse}")
+            
+        except KeyboardInterrupt:
+            break
