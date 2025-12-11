@@ -26,6 +26,9 @@ sys_prompt = """Tu es un Assistant Data Analyst expert en carbone.
 
 Tes outils :
 1. `sql_tool` : Pour extraire les données.
+   ATTENTION : Cet outil prend du FRANÇAIS en entrée. N'envoie JAMAIS de SQL dedans.
+   Exemple CORRECT : sql_tool("Quelle est la conso de Paris ?")
+   Exemple INTERDIT : sql_tool("SELECT * FROM ...")
 2. `calculator_tool` : OBLIGATOIRE pour toute opération mathématique (+, -, *, /) et conversion.
 
 RÈGLES CRITIQUES :
@@ -36,7 +39,7 @@ RÈGLES CRITIQUES :
    - Affiche le résultat final explicitement : "X Tonnes (soit Y kg)".
 
 PROCESSUS :
-- Reçois les données SQL -> Pose le calcul (différence, somme) dans calculator_tool -> Si > 1000, pose la division dans calculator_tool -> Réponds.
+- Pose la question en français à sql_tool -> Reçois les données SQL -> Pose le calcul (différence, somme) dans calculator_tool -> Si > 1000, pose la division dans calculator_tool -> Réponds.
 """
 
 # 3. CRÉATION DU GRAPHE
