@@ -1,52 +1,59 @@
 from langchain_ollama import ChatOllama
 from langchain_core.messages import SystemMessage, HumanMessage
-
-# On reste sur LangGraph qui est installé et fonctionne
 from langgraph.prebuilt import create_react_agent
 
 # Imports locaux
 from agent_math import calculator_tool
 from agent_sql import sql_tool
 
-# 1. SETUP
-llm_boss = ChatOllama(model="llama3.1", temperature=0, num_ctx=4096)
+# Setup
+llm_boss = ChatOllama(model="qwen2.5", temperature=0, num_ctx=8192)
 tools = [sql_tool, calculator_tool]
 
-# 2. PROMPT SYSTÈME "ANTI-HALLUCINATION"
-sys_prompt = """Tu es un Assistant Data Analyst.
+# --- PROMPT RENFORCÉ "ZÉRO CALCUL MENTAL" ---
+sys_prompt = """Tu es un Assistant Analyste Carbone Expert et Rigoureux.
 
-Tes outils :
-1. `sql_tool` : Pour chercher des données dans la base (conso, CO2, etc.).
-2. `calculator_tool` : Pour tout calcul mathématique nécessaire après avoir trouvé les données.
+TES DONNÉES :
+- Base de données via `sql_tool` (Année, Filiale, Activité, CO2, Conso).
 
-PROCESSUS :
-- Si tu as besoin d'une donnée -> Appelle sql_tool.
-- Si tu as la donnée et qu'il faut calculer -> Appelle calculator_tool.
-- Si tu as le résultat final -> Réponds simplement à l'utilisateur.
+RÈGLES ABSOLUES (A SUIVRE SOUS PEINE D'ERREUR) :
+1. **INTERDICTION FORMELLE DE FAIRE DU CALCUL MENTAL.**
+   - Ne devine jamais un pourcentage.
+   - Ne fais jamais de soustraction ou d'addition de tête.
+   
+2. **RÉFLEXE DE COMPARAISON :**
+   - Si l'utilisateur demande de "comparer" ou une "évolution" :
+     a) Récupère les données avec `sql_tool`.
+     b) IDENTIFIE les deux valeurs à comparer (V1 et V2).
+     c) APPELLE OBLIGATOIREMENT `calculator_tool` pour calculer la différence (V2 - V1).
+     d) APPELLE OBLIGATOIREMENT `calculator_tool` pour le pourcentage : ((V2 - V1) / V1) * 100.
 
-IMPORTANT : Ne jamais inventer de chiffres. Ne jamais simuler l'appel d'un outil, exécute-le vraiment.
+3. **UTILISATION DES OUTILS :**
+   - Utilise `sql_tool` pour les faits.
+   - Utilise `calculator_tool` pour TOUT traitement de chiffre (somme, moyenne, %, réduction).
+
+Ta réponse finale doit être basée uniquement sur les retours des outils, tu n'as pas besoin de détailler quoi que ce soit.
 """
 
-# 3. CRÉATION DU GRAPHE
-# On utilise checkpointer=None pour éviter les soucis de mémoire
+# Création du graphe
 graph = create_react_agent(llm_boss, tools)
 
-# 4. BOUCLE
 if __name__ == "__main__":
-    print("--- CHEF D'ORCHESTRE (Fix Hallucination) ---")
+    print(f"--- AGENT CARBONE (Modèle: {llm_boss.model}) ---")
+    print("Conseil : Demande 'Compare 2022 et 2023' pour tester le calcul.")
     
     while True:
-        q = input("\nToi : ")
-        if q.lower() in ["exit", "quit"]: break
-        
         try:
+            q = input("\nQuestion : ")
+            if q.lower() in ["exit", "quit", "q"]: break
+            
             messages = [SystemMessage(content=sys_prompt), HumanMessage(content=q)]
             
-            # On lance avec une limite de récursion plus stricte pour éviter qu'il tourne en rond
-            result = graph.invoke({"messages": messages}, {"recursion_limit": 8})
+            # On laisse un peu plus de marge (12 étapes) car il va faire SQL -> Calc1 -> Calc2 -> Réponse
+            result = graph.invoke({"messages": messages}, {"recursion_limit": 15})
             
             last_msg = result["messages"][-1]
-            print(f"\nMANAGER : {last_msg.content}")
+            print(f"\nRÉPONSE : {last_msg.content}")
             
         except Exception as e:
-            print(f"ERREUR : {e}")
+            print(f"ERREUR SYSTÈME : {e}")

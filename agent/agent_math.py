@@ -1,26 +1,33 @@
 import numexpr
-from langchain_core.tools import tool
 import re
+from langchain_core.tools import tool
 
 @tool
 def calculator_tool(expression: str) -> str:
     """
-    Effectue un calcul mathématique. 
-    Entrée : expression (ex: "50000 * 0.85"). 
-    Utilise '.' pour les décimales. Pas de texte, que des chiffres et opérateurs.
+    Effectue un calcul mathématique précis.
+    Entrée : Une expression (ex: "15000 * 1.2" ou "(500 - 20) / 4").
     """
+    print(f"   [CALC] Calcul de : {expression}")
     try:
-        print(f"   [MATH] Calcul : {expression}")
-        # 1. Nettoyage préventif : On garde uniquement chiffres, points et opérateurs mathématiques
-        # On autorise : 0-9, ., +, -, *, /, (, ), %, ^
-        clean_expr = re.sub(r"[^0-9\.\+\-\*\/\(\)\%\^]", "", expression)
+        # 1. Nettoyage : On ne garde que les chiffres et les opérateurs mathématiques
+        # On remplace la virgule par un point au cas où (format français)
+        clean_expr = expression.replace(",", ".")
+        clean_expr = re.sub(r"[^0-9\.\+\-\*\/\(\)\%\^]", "", clean_expr)
         
-        # 2. Conversion puissance
+        # 2. Syntaxe Python pour les puissances
         clean_expr = clean_expr.replace("^", "**")
+        print(f"   [CALC] Expression nettoyée : {clean_expr}")
         
-        # 3. Évaluation
+        if not clean_expr:
+            return "Erreur : Aucun chiffre trouvé pour le calcul."
+
+        # 3. Calcul
         result = numexpr.evaluate(clean_expr).item()
+        print(f"   [CALC] Résultat brut : {result}")
+        
+        # On renvoie un string propre
         return str(result)
         
     except Exception as e:
-        return f"Erreur math : '{expression}' n'est pas valide. {e}"
+        return f"Erreur de calcul : Impossible de calculer '{expression}'. Détail: {e}"
