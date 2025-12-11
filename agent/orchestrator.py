@@ -1,5 +1,6 @@
-from langchain_ollama import ChatOllama
-from langchain_core.messages import SystemMessage, HumanMessage
+#from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
+from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage
 
 # On reste sur LangGraph qui est installé et fonctionne
 from langgraph.prebuilt import create_react_agent
@@ -9,22 +10,33 @@ from agent_math import calculator_tool
 from agent_sql import sql_tool
 
 # 1. SETUP
-llm_boss = ChatOllama(model="llama3.1", temperature=0, num_ctx=4096)
+#llm_boss = ChatOllama(model="llama3.1", temperature=0, num_ctx=4096)
+llm_boss = ChatOpenAI(
+    base_url="http://localhost:8080/v1",  # Llama-server ajoute /v1
+    api_key="sk-no-key-required",         # Clé factice obligatoire
+    model="Qwen2.5-7B-Instruct",          # Nom indicatif (le serveur utilise celui chargé)
+    temperature=0,
+    max_tokens=4096                       # Remplaçant de num_ctx pour la sortie
+)
+
 tools = [sql_tool, calculator_tool]
 
 # 2. PROMPT SYSTÈME "ANTI-HALLUCINATION"
-sys_prompt = """Tu es un Assistant Data Analyst.
+sys_prompt = """Tu es un Assistant Data Analyst expert en carbone.
 
 Tes outils :
-1. `sql_tool` : Pour chercher des données dans la base (conso, CO2, etc.).
-2. `calculator_tool` : Pour tout calcul mathématique nécessaire après avoir trouvé les données.
+1. `sql_tool` : Pour extraire les données.
+2. `calculator_tool` : OBLIGATOIRE pour toute opération mathématique (+, -, *, /) et conversion.
+
+RÈGLES CRITIQUES :
+1. **PAS DE CALCUL MENTAL** : Même pour une soustraction simple ou une division par 1000, tu DOIS utiliser `calculator_tool`.
+2. **UNITÉS** : 
+   - La base est en **kg**.
+   - SI le résultat final dépasse 1000, tu DOIS calculer la conversion en **Tonnes** via l'outil (valeur / 1000).
+   - Affiche le résultat final explicitement : "X Tonnes (soit Y kg)".
 
 PROCESSUS :
-- Si tu as besoin d'une donnée -> Appelle sql_tool.
-- Si tu as la donnée et qu'il faut calculer -> Appelle calculator_tool.
-- Si tu as le résultat final -> Réponds simplement à l'utilisateur.
-
-IMPORTANT : Ne jamais inventer de chiffres. Ne jamais simuler l'appel d'un outil, exécute-le vraiment.
+- Reçois les données SQL -> Pose le calcul (différence, somme) dans calculator_tool -> Si > 1000, pose la division dans calculator_tool -> Réponds.
 """
 
 # 3. CRÉATION DU GRAPHE
@@ -33,7 +45,7 @@ graph = create_react_agent(llm_boss, tools)
 
 # 4. BOUCLE
 if __name__ == "__main__":
-    print("--- CHEF D'ORCHESTRE (Fix Hallucination) ---")
+    print("--- CHEF D'ORCHESTRE (Debug Mode) ---")
     
     while True:
         q = input("\nToi : ")
@@ -42,8 +54,17 @@ if __name__ == "__main__":
         try:
             messages = [SystemMessage(content=sys_prompt), HumanMessage(content=q)]
             
-            # On lance avec une limite de récursion plus stricte pour éviter qu'il tourne en rond
-            result = graph.invoke({"messages": messages}, {"recursion_limit": 8})
+            # On lance le graphe
+            result = graph.invoke({"messages": messages}, {"recursion_limit": 10})
+            
+            # --- NOUVEAU BLOC D'AFFICHAGE ---
+            print("\n--- 🕵️ TRACE D'EXÉCUTION ---")
+            for msg in result["messages"]:
+                # Si c'est un retour d'outil (SQL ou Math)
+                if isinstance(msg, ToolMessage):
+                    print(f"🛠️  [{msg.name}] A RÉPONDU : {msg.content}")
+            print("----------------------------")
+            # --------------------------------
             
             last_msg = result["messages"][-1]
             print(f"\nMANAGER : {last_msg.content}")

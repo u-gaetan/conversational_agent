@@ -82,12 +82,24 @@ INSERT INTO FE (idAFS, id_annee, valeur) VALUES
 (3, 2, 0.052), -- Elec Lyon
 (4, 2, 2.540); -- Diesel
 
+INSERT INTO FE (idAFS, id_annee, valeur) VALUES 
+(1, 1, 0.052), 
+(2, 1, 0.205), 
+(3, 1, 0.052), 
+(4, 1, 2.540);
+
 -- Conso (Consommations fictives)
 INSERT INTO Conso (idAFS, id_annee, valeur) VALUES 
 (1, 2, 50000), -- 50 000 kWh Elec Paris
 (2, 2, 15000), -- 15 000 kWh Gaz Paris
 (3, 2, 120000), -- 120 000 kWh Elec Lyon
 (4, 2, 5000);   -- 5 000 Litres Diesel Lyon
+
+INSERT INTO Conso (idAFS, id_annee, valeur) VALUES 
+(1, 1, 48000), -- 2022 (id_annee=1)
+(2, 1, 14000), 
+(3, 1, 110000), 
+(4, 1, 4500);
 
 -- 5. LA VUE CALCULÉE
 -- Création de la SUPER VUE
