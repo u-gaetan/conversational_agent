@@ -1,70 +1,104 @@
 import re
-#from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 from langchain_community.utilities import SQLDatabase
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.tools import tool
 
-# Setup BDD
-db = SQLDatabase.from_uri("postgresql://agent_ia:agent_secret@localhost:5433/carbon_data")
-#llm_sql = ChatOllama(model="llama3.1", temperature=0, num_ctx=4096)
+# ==============================================================================
+# 1. CONFIGURATION
+# ==============================================================================
+DB_URI = "postgresql+psycopg2://agent_ia:agent_secret@localhost:5433/carbon_data"
+
+try:
+    db = SQLDatabase.from_uri(DB_URI)
+    print(f"✅ BDD Connectée")
+except Exception as e:
+    print(f"❌ Erreur BDD : {e}")
+
 llm_sql = ChatOpenAI(
-    base_url="http://localhost:8080/v1",  # Llama-server ajoute /v1
-    api_key="sk-no-key-required",         # Clé factice obligatoire
-    model="Qwen2.5-7B-Instruct",          # Nom indicatif (le serveur utilise celui chargé)
-    temperature=0,
-    max_tokens=4096                       # Remplaçant de num_ctx pour la sortie
+    base_url="http://localhost:8080/v1",
+    api_key="sk-no-key-required",
+    model="Qwen2.5-7B-Instruct",
+    temperature=0
 )
 
+# ==============================================================================
+# 2. NETTOYAGE & SÉCURITÉ
+# ==============================================================================
 def clean_sql(text):
+    """Nettoie le texte pour ne garder QUE la requête SQL SELECT."""
+    # 1. On cherche le bloc markdown sql
     pattern = r"```sql(.*?)```"
     match = re.search(pattern, text, re.DOTALL)
-    if match: return match.group(1).strip()
-    if "SELECT" in text.upper(): return text[text.upper().find("SELECT"):].replace("```", "").strip()
-    return text.strip()
+    if match: 
+        sql = match.group(1).strip()
+    # 2. Sinon, on cherche le premier SELECT
+    elif "SELECT" in text.upper():
+        sql = text[text.upper().find("SELECT"):].strip()
+    else:
+        sql = text.strip()
+    
+    # 3. On coupe tout ce qui dépasse après le point-virgule
+    sql = sql.split(";")[0]
+    
+    # 4. On retire les commentaires éventuels
+    sql = re.sub(r"--.*", "", sql)
+    
+    return sql.strip()
+
+def validate_readonly(sql):
+    """Bloque les tentatives de création de vue (Architecte syndrome)."""
+    forbidden = ["CREATE", "DROP", "INSERT", "UPDATE", "DELETE", "ALTER", "GRANT", "VIEW"]
+    upper_sql = sql.upper()
+    
+    # Doit commencer par SELECT (ou WITH pour les CTE)
+    if not (upper_sql.startswith("SELECT") or upper_sql.startswith("WITH")):
+        # On renvoie une erreur explicite pour que le LLM comprenne
+        raise ValueError("ACTION INTERDITE : Tu essaies de modifier la base. Utilise seulement SELECT.")
+        
+    for word in forbidden:
+        if word in upper_sql:
+            raise ValueError(f"ACTION INTERDITE : Mot clé '{word}' détecté. Tu ne dois PAS créer de tables ou de vues.")
+            
+    return sql
 
 def format_db_output(db_result):
     if not db_result: return "AUCUNE_DONNEE"
-    # On convertit en string simple, mais on garde les séparateurs si besoin
-    # Si c'est une liste de tuples [(Decimal('100.5'),)], on veut juste "100.5"
-    import ast
-    try:
-        # Tente d'interpréter la structure python renvoyée par SQLDatabase
-        res_list = ast.literal_eval(db_result)
-        if isinstance(res_list, list) and len(res_list) > 0:
-            # On prend le premier élément du premier tuple pour simplifier (si c'est ton cas d'usage)
-            val = res_list[0][0] 
-            return str(val)
-    except:
-        pass
-        
-    # Fallback sur ton nettoyage manuel, mais attention aux virgules
-    clean = str(db_result).replace("Decimal", "").replace("'", "").strip("[](),")
-    return clean
+    # Nettoyage standard
+    clean = str(db_result).replace("[", "").replace("]", "").replace("(", "").replace(")", "").replace(",", "")
+    clean = clean.replace("Decimal", "").replace("'", "")
+    return clean.strip()
 
-
+# ==============================================================================
+# 3. L'OUTIL CORRIGÉ
+# ==============================================================================
 @tool
 def sql_tool(question: str) -> str:
     """Interroge la base de données."""
-    
-    # 2. PROMPT OPTIMISÉ POUR TA VUE
-    template = """Tu es un expert SQL.
-    Tu as accès à une seule vue optimisée : 'vue_carbone_complete'.
-    
-    SCHEMA DE LA VUE :
-    - annee (int) : Ex: 2022, 2023
-    - nomFiliale (text) : Ex: 'Siège Paris', 'Usine Lyon'
-    - nomActivite (text) : Ex: 'Consommation Électrique', 'Chauffage Gaz'
-    - conso_quantite (decimal) : La consommation brute
-    - unite (text) : 'kWh' ou 'Litres'
-    - facteur_emission (decimal) : Le poids en CO2 par unité
-    - total_co2_kg (decimal) : La quantité finale de CO2 (C'est souvent ce qu'on cherche)
+    try:
+        current_schema = db.get_table_info()
+    except: return "Erreur Schema"
 
-    RÈGLES :
-    1. Ne fais JAMAIS de jointures (JOIN). Tout est déjà dans 'vue_carbone_complete'.
-    2. Si on demande le CO2, fais la somme de 'total_co2_kg'.
-    3. Renvoie juste le SQL pur (pas de markdown).
+    # --- PROMPT "ANTI-ARCHITECTE" ---
+    template = """Tu es un expert SQL qui LIT des données. Tu n'es PAS administrateur.
+
+    CONTEXTE (Schéma réel de la base) :
+    {schema}
+
+    🚨 RÈGLES DE SURVIE :
+    1. **NOM DE LA TABLE** : Regarde le schéma ci-dessus. 
+       - Si tu vois 'vue_carbone_complete', UTILISE-LA !
+       - N'invente jamais 'emissions', 'vue_emissions' ou 'data'.
+       - N'essaie JAMAIS de créer une vue (CREATE VIEW). La vue existe déjà.
+
+    2. **COLONNES** :
+       - Le CO2 s'appelle : 'total_co2_kg' (C'est écrit dans le schéma).
+       - L'année s'appelle : 'annee'.
+    
+    3. **DIFFERENCE ENTRE ANNÉES** :
+       Si on demande une comparaison (ex: 2022 vs 2023), fais :
+       `SELECT annee, SUM(total_co2_kg) FROM vue_carbone_complete WHERE annee IN (2022, 2023) GROUP BY annee`
     
     Question: {q}
     SQL Query:"""
@@ -73,14 +107,20 @@ def sql_tool(question: str) -> str:
     chain = prompt | llm_sql | StrOutputParser() | clean_sql
     
     try:
-        print(f"   [SQL] Génération : {question}")
-        query = chain.invoke({"q": question})
-        print(f"   [SQL] Query : {query}") # Debug
+        print(f"   [SQL] Analyse : {question}")
+        query = chain.invoke({"q": question, "schema": current_schema})
+        
+        # Validation Sécurité
+        try:
+            query = validate_readonly(query)
+        except ValueError as ve:
+            print(f"   [SQL] ⛔ STOP : {ve}")
+            return f"Erreur : {ve}. Recommence en utilisant la table 'vue_carbone_complete'."
+
+        print(f"   [SQL] Query : {query}")
         
         res = db.run(query)
-        clean_res = format_db_output(str(res))
-        
-        return f"### DONNEE_TROUVEE : {clean_res} ###"
+        return f"### DONNEE_TROUVEE : {format_db_output(str(res))} ###"
         
     except Exception as e:
         return f"Erreur SQL : {e}"
