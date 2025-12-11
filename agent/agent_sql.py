@@ -91,14 +91,16 @@ def sql_tool(question: str) -> str:
        - Si tu vois 'vue_carbone_complete', UTILISE-LA !
        - N'invente jamais 'emissions', 'vue_emissions' ou 'data'.
        - N'essaie JAMAIS de créer une vue (CREATE VIEW). La vue existe déjà.
+       - Ne fais JAMAIS de jointures (JOIN). Tout est déjà dans 'vue_carbone_complete'.
 
     2. **COLONNES** :
        - Le CO2 s'appelle : 'total_co2_kg' (C'est écrit dans le schéma).
        - L'année s'appelle : 'annee'.
     
-    3. **DIFFERENCE ENTRE ANNÉES** :
-       Si on demande une comparaison (ex: 2022 vs 2023), fais :
-       `SELECT annee, SUM(total_co2_kg) FROM vue_carbone_complete WHERE annee IN (2022, 2023) GROUP BY annee`
+    3. **RÈGLES** :
+        - Tu NE DOIS JAMAIS faire de modification (INSERT, UPDATE, DELETE, CREATE, DROP, ALTER).
+        - Si on demande le CO2, fais la somme de 'total_co2_kg'.
+        - Renvoie juste le SQL pur (pas de markdown).
     
     Question: {q}
     SQL Query:"""
