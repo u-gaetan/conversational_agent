@@ -55,7 +55,7 @@ if __name__ == "__main__":
             messages = [SystemMessage(content=sys_prompt), HumanMessage(content=q)]
             
             # On lance le graphe
-            result = graph.invoke({"messages": messages}, {"recursion_limit": 10})
+            result = graph.invoke({"messages": messages}, {"recursion_limit": 15})
             
             # --- NOUVEAU BLOC D'AFFICHAGE ---
             print("\n--- 🕵️ TRACE D'EXÉCUTION ---")
